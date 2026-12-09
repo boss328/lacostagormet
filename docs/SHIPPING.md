@@ -41,6 +41,8 @@ Set these as server environment variables in the intended environment; their nam
 
 | Variable | Purpose |
 | --- | --- |
+| `SHIPSTATION_STORE_USERNAME` | Custom Store username; required for order sync. |
+| `SHIPSTATION_STORE_PASSWORD` | Custom Store password; required for order sync. |
 | `SHIPPING_ENABLED` | Unset/blank uses the production-runtime default; `true` explicitly enables shipment tools; `false` is the kill switch for all shipment mutations |
 | `SHIPPING_PURCHASE_ENABLED` | Separate `true` opt-in for live label purchases; keep `false` during initial configuration and rate review |
 | `SHIPSTATION_API_KEY` | Production V2 key for real postage; surrounding whitespace is trimmed. `TEST_` sandbox keys permit test rates but cannot purchase labels |
@@ -129,3 +131,13 @@ pnpm exec tsc --noEmit
 ```
 
 The database suite uses in-memory PGlite and synthetic roles/orders. Its concurrent callers share one serialized connection, so it does not prove multi-connection PostgreSQL lock contention. Route tests execute the real handlers with explicit storage, provider, and email boundary doubles; they never reach live services. Provider tests use injected mock fetch responses, and PDF tests use generated multi-page files. These checks do not verify Jeff's API key, real carrier charges, printer output, live email delivery, or production rollout.
+
+## ShipStation Custom Store (two-way order sync)
+
+Create a Custom Store connection with URL `https://<your-site>/api/shipstation` and username/password matching `SHIPSTATION_STORE_USERNAME` and `SHIPSTATION_STORE_PASSWORD`. Both must be nonblank; this connection is separate from V2 label purchasing. This app uses trailing slashes: enter the canonical URL `https://<your-site>/api/shipstation/` to avoid a redirect on notifications.
+
+Configure status mappings: `paid` → Awaiting Shipment; `shipped` → Shipped; `cancelled` → Cancelled; `on_hold` → On Hold; `unpaid` → Awaiting Payment. Enable notify marketplace / mark-as-shipped so dispatch posts tracking back. Enable the store's automatic import schedule at your chosen interval; manual refresh also imports eligible orders.
+
+Imports include paid orders that are neither shipped nor delivered, excluding any order with a non-cancelled local shipment or supplier purchase order. Excluded orders stay in the admin per-item workflow. All line items of each exported order are included. Imports use inclusive LastModified (`updated_at`) date bounds, UTC dates, and pages of 50 orders. Orders do not store a shipping-method name, so ShippingMethod is sent empty.
+
+Tracking notifications mark the whole order shipped and send the existing customer email. If an order is marked in both admin and ShipStation, whichever is first wins; the second is a no-op with no duplicate email. Ship each order in only one place. Read-only preview permits imports but rejects tracking notifications. Notifications use store authentication and the preview guard instead of the admin cookie/origin write guard.
